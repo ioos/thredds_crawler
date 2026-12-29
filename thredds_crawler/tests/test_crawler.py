@@ -1,10 +1,50 @@
-# import logging
+from datetime import UTC, datetime
+from multiprocessing.pool import ThreadPool
+from types import SimpleNamespace
 
-from thredds_crawler.crawl import Crawl
+import pytest
+
+from thredds_crawler.crawl import INV_NS, Crawl
 
 # logger = logging.getLogger("thredds_crawler")
 # logger.setLevel(logging.DEBUG)
 # logger.handlers = [logging.StreamHandler()]
+
+
+NAIVE_CUTOFF = datetime(2016, 1, 2)  # noqa: DTZ001 - naive filter bounds are interpreted as UTC
+UTC_CUTOFF = NAIVE_CUTOFF.replace(tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("after", "before", "expected"),
+    [
+        (UTC_CUTOFF, None, ["middle", "late"]),
+        (NAIVE_CUTOFF, None, ["middle", "late"]),
+        (None, NAIVE_CUTOFF, ["early", "middle"]),
+        (NAIVE_CUTOFF, UTC_CUTOFF, ["middle"]),
+    ],
+)
+def test_modified_time(monkeypatch, after, before, expected):
+    datasets = {
+        "early": "2016-01-01T23:59:59Z",
+        "middle": "2016-01-02T02:00:00+02:00",
+        "late": "2016-01-02T00:00:01",
+    }
+
+    def get_catalog(url, **_kwargs: object):
+        dataset_id = url.partition("?dataset=")[2]
+        entries = "".join(
+            f'<dataset name="{name}" ID="{name}" urlPath="{name}.nc"><date type="modified">{modified}</date></dataset>'
+            for name, modified in datasets.items()
+            if not dataset_id or name == dataset_id
+        )
+        return SimpleNamespace(text=f'<catalog xmlns="{INV_NS}">{entries}</catalog>')
+
+    # Keep the mocked catalog and leaf requests in the same process.
+    monkeypatch.setattr("thredds_crawler.crawl.mp.Pool", ThreadPool)
+    monkeypatch.setattr("thredds_crawler.crawl.requests.get", get_catalog)
+    crawl = Crawl("https://example.org/catalog.xml", after=after, before=before)
+    assert [dataset.id for dataset in crawl.datasets] == expected
 
 
 def test_single_dataset():

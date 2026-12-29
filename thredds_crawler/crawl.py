@@ -173,7 +173,7 @@ class Crawl:
                     logger.exception(msg)
                     continue
                 else:
-                    dt = dt.replace(tzinfo=pytz.utc)
+                    dt = dt.astimezone(pytz.utc) if dt.tzinfo else dt.replace(tzinfo=pytz.utc)
                 if self.after and dt < self.after:
                     continue
                 if self.before and dt > self.before:
